@@ -3,6 +3,10 @@ import {
   SendEmailCommand,
 } from "@aws-sdk/client-sesv2";
 import logger from "../config/logger.js";
+import {
+  isRecipientAllowed,
+  recipientFingerprint,
+} from "./emailRecipientGuard.js";
 
 let client;
 
@@ -97,6 +101,19 @@ export async function sendSesMessage(opts) {
     configurationSetName,
     tags,
   } = opts;
+
+  // Recipient restriction (services/emailRecipientGuard.js): suppressed sends return normally
+  // with no messageId so callers neither retry nor re-throw into the RabbitMQ middleware.
+  if (!isRecipientAllowed(toAddress)) {
+    logger.warn(
+      {
+        recipient: recipientFingerprint(toAddress),
+        tagNames: tags && typeof tags === "object" ? Object.keys(tags) : [],
+      },
+      "SES send suppressed: recipient not on EMAIL_RECIPIENT_ALLOWLIST"
+    );
+    return { messageId: null, suppressed: true };
+  }
 
   const from =
     fromAddress ||
