@@ -33,6 +33,14 @@ function matchCond(value, cond) {
             return arg ? value !== undefined : value === undefined;
           case "$regex":
             return new RegExp(arg).test(String(value ?? ""));
+          case "$lt":
+            return value != null && value < arg;
+          case "$lte":
+            return value != null && value <= arg;
+          case "$gt":
+            return value != null && value > arg;
+          case "$gte":
+            return value != null && value >= arg;
           default:
             throw new Error(`fakeModel: unsupported operator ${op}`);
         }

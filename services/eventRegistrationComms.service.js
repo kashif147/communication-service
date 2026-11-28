@@ -1,6 +1,7 @@
 import Template from "../model/template.model.js";
 import OutboundCommunication from "../model/outboundCommunication.model.js";
 import { sendSesMessage } from "./ses.service.js";
+import { isSuppressedResult, SUPPRESSED_REASON } from "./emailRecipientGuard.js";
 import { applyTemplate } from "./personalization.service.js";
 import {
   EVENT_REGISTRATION_TEMPLATE_CATEGORY,
@@ -76,6 +77,17 @@ async function sendEventRegistrationEmail({ data, templateName, defaultSubject, 
       htmlBody,
       tags: { source: EVENT_REGISTRATION_SOURCE, registrationId },
     });
+    if (isSuppressedResult(result)) {
+      await recordOutbound({
+        tenantId,
+        profileId,
+        templateKey: templateName,
+        idempotencyKey,
+        status: "skipped",
+        error: SUPPRESSED_REASON,
+      });
+      return;
+    }
     await recordOutbound({
       tenantId,
       profileId,

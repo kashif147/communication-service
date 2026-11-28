@@ -17,6 +17,7 @@ import {
   verifyUnsubscribeToken,
 } from "../services/personalization.service.js";
 import { sendSesMessage } from "../services/ses.service.js";
+import { isSuppressedResult } from "../services/emailRecipientGuard.js";
 import {
   runCampaignSend,
   processScheduledCampaigns,
@@ -348,7 +349,7 @@ export async function postCampaignTestEmail(req, res, next) {
     const map = buildPersonalizationMap(profile, String(c._id));
     const rendered = applyTemplate(mailTpl, map);
 
-    await sendSesMessage({
+    const sendResult = await sendSesMessage({
       fromAddress: c.fromEmail || undefined,
       toAddress: toEmail.trim(),
       subject: `[TEST] ${rendered.subject}`,
@@ -358,6 +359,9 @@ export async function postCampaignTestEmail(req, res, next) {
       configurationSetName: c.configurationSetName || undefined,
       tags: { campaignId: String(c._id), memberId: String(sampleId) },
     });
+    if (isSuppressedResult(sendResult)) {
+      return res.fail("Test email not sent: recipient is not on the UAT email allowlist", 422, { suppressed: true });
+    }
 
     res.success({}, "Test email queued");
   } catch (e) {
@@ -511,13 +515,16 @@ export async function postDraftTestEmail(req, res, next) {
     const map = buildPersonalizationMap(profile, "preview");
     const rendered = applyTemplate(mailTpl, map);
 
-    await sendSesMessage({
+    const sendResult = await sendSesMessage({
       toAddress: String(toEmail).trim(),
       subject: `[TEST] ${rendered.subject}`,
       htmlBody: rendered.html,
       textBody: rendered.text,
       tags: { campaignId: "preview", memberId: String(profileId) },
     });
+    if (isSuppressedResult(sendResult)) {
+      return res.fail("Test email not sent: recipient is not on the UAT email allowlist", 422, { suppressed: true });
+    }
 
     res.success({}, "Test email sent");
   } catch (e) {

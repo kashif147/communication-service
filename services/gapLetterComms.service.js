@@ -9,6 +9,7 @@ import { fetchProfilesBatch } from "./profileBatch.service.js";
 import { buildBookmarkMergeMap } from "./bookmarkMerge.service.js";
 import { applyTemplate } from "./personalization.service.js";
 import { sendSesMessage } from "./ses.service.js";
+import { isSuppressedResult, SUPPRESSED_REASON } from "./emailRecipientGuard.js";
 import { isEmailTemplateType } from "../helpers/templateEmail.js";
 import { convertDocxToPdf } from "./docxPdfConversion.service.js";
 import {
@@ -292,7 +293,7 @@ export async function processGapLetterComms(payload) {
       process.env.GAP_LETTER_EMAIL_FROM ||
       process.env.EMAIL_FROM ||
       "no-reply@inmo.ie";
-    const { messageId } = await sendSesMessage({
+    const sendResult = await sendSesMessage({
       fromAddress,
       toAddress: toEmail,
       subject,
@@ -313,7 +314,12 @@ export async function processGapLetterComms(payload) {
         correlationId,
       },
     });
-    providerMessageId = messageId;
+    if (isSuppressedResult(sendResult)) {
+      emailStatus = "skipped";
+      emailError = SUPPRESSED_REASON;
+    } else {
+      providerMessageId = sendResult.messageId;
+    }
   } catch (error) {
     emailStatus = "failed";
     emailError = error.message;
