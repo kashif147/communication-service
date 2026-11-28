@@ -9,6 +9,7 @@ import {
 } from "../services/azureBlob.service.js";
 import { collectMemberData } from "../services/memberData.service.js";
 import { sendSesMessage } from "../services/ses.service.js";
+import { isSuppressedResult, SUPPRESSED_REASON } from "../services/emailRecipientGuard.js";
 import { convertDocxToPdf } from "../services/docxPdfConversion.service.js";
 import { fetchProfilesBatch } from "../services/profileBatch.service.js";
 import { resolveLetterRecipient } from "../services/letterRecipient.service.js";
@@ -262,7 +263,12 @@ export async function generateLetterInternal(req, res, next) {
               ],
               tags: { source: "certificate-issuance", registrationId: registrationId || "", tenantId: String(tenantId) },
             });
-            await recordOutcome({ status: "sent", providerMessageId: result?.MessageId || null, error: null });
+            if (isSuppressedResult(result)) {
+              emailWarning = "Certificate generated but not emailed: recipient is not on the UAT email allowlist";
+              await recordOutcome({ status: "skipped", error: SUPPRESSED_REASON }).catch(() => {});
+            } else {
+              await recordOutcome({ status: "sent", providerMessageId: result?.MessageId || null, error: null });
+            }
           } catch (err) {
             // The letter/certificate itself was already generated and stored
             // successfully above - a failed delivery email must not undo that,

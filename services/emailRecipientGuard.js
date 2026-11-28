@@ -9,7 +9,15 @@ import crypto from "crypto";
 //
 // A blocked send is suppressed, not thrown: eventRegistrationComms re-throws send errors, which
 // makes the RabbitMQ middleware republish the source event to every queue bound to its key, and
-// campaignEngine schedules retries for failed sends.
+// campaignEngine schedules retries for failed sends. sendSesMessage returns
+// { messageId: null, suppressed: true }; every caller records it as not sent (outbound
+// "skipped" / campaign recipient "suppressed", reason SUPPRESSED_REASON) and never as "sent".
+
+export const SUPPRESSED_REASON = "recipient_not_allowlisted";
+
+export function isSuppressedResult(result) {
+  return result?.suppressed === true;
+}
 
 export function parseAllowlist(raw) {
   return new Set(
