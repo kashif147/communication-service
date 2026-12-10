@@ -78,3 +78,28 @@ test("sendSesMessage: blocked recipient is suppressed (no throw, no SES call); a
     Object.assign(process.env, saved);
   }
 });
+
+test("sendSesMessage on DEV settings (no DEPLOYMENT_ENV=uat, no allowlist): any recipient reaches SES unchanged", async () => {
+  const saved = { ...process.env };
+  const { SESv2Client } = await import("@aws-sdk/client-sesv2");
+  const origSend = SESv2Client.prototype.send;
+  const calls = [];
+  SESv2Client.prototype.send = async function (cmd) {
+    calls.push(cmd.input);
+    return { MessageId: "fake-ses-dev" };
+  };
+  try {
+    delete process.env.DEPLOYMENT_ENV;
+    delete process.env.EMAIL_RECIPIENT_ALLOWLIST;
+    process.env.SES_FROM_ADDRESS = "no-reply@example.org";
+    const { sendSesMessage } = await import("../services/ses.service.js");
+    const res = await sendSesMessage({ toAddress: "member@example.org", subject: "s", htmlBody: "<p>b</p>" });
+    assert.equal(res.suppressed, undefined);
+    assert.equal(res.messageId, "fake-ses-dev");
+    assert.deepStrictEqual(calls.map((c) => c.Destination.ToAddresses[0]), ["member@example.org"]);
+  } finally {
+    SESv2Client.prototype.send = origSend;
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});

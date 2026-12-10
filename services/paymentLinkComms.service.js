@@ -1,6 +1,7 @@
 import Template from "../model/template.model.js";
 import OutboundCommunication from "../model/outboundCommunication.model.js";
 import { sendSesMessage } from "./ses.service.js";
+import { isSuppressedResult, SUPPRESSED_REASON } from "./emailRecipientGuard.js";
 import { applyTemplate } from "./personalization.service.js";
 import {
   PAYMENT_LINK_TEMPLATE_CODE,
@@ -202,6 +203,10 @@ export async function processPaymentLinkEmail(payload, { now = new Date() } = {}
       textBody: text,
       tags: { source: PAYMENT_LINK_SOURCE, event: "payment_link", linkVersion: String(linkVersion ?? "") },
     });
+    if (isSuppressedResult(result)) {
+      // Recipient restriction (emailRecipientGuard.js): not sent, terminal, no retry.
+      return skip(SUPPRESSED_REASON);
+    }
     await recordOutbound({
       tenantId,
       applicationId,

@@ -1,4 +1,4 @@
-// UAT outbound-email restriction across all 8 sendSesMessage callers (no DB, no network).
+// UAT outbound-email restriction across all 9 sendSesMessage callers (no DB, no network).
 // Real callers + real ses.service guard; models are in-memory fakes; SES is faked on
 // SESv2Client.prototype.send so every would-be send is counted. Network collaborators
 // (OneDrive, blob, profiles, users, PDF conversion, audit, RabbitMQ publisher) are module mocks.
@@ -87,6 +87,7 @@ const { handleEventRegistrationConfirmed } = await import("../rabbitMQ/listeners
 const { handleIssuesDueDateApproaching } = await import("../rabbitMQ/listeners/issues.listener.js");
 const { handleGapLetterRequested } = await import("../rabbitMQ/listeners/gapLetterComms.listener.js");
 const { handleUndergraduateGraduationCommsRequested } = await import("../rabbitMQ/listeners/undergraduateGraduationComms.listener.js");
+const { handlePaymentLinkEmailRequested, ROUTING_KEY: PAYMENT_LINK_KEY } = await import("../rabbitMQ/listeners/paymentLinkComms.listener.js");
 const { runCampaignSend } = await import("../services/campaignEngine.service.js");
 const campaignCtrl = await import("../controllers/campaign.controller.js");
 const letterCtrl = await import("../controllers/letter.controller.js");
@@ -97,11 +98,11 @@ const outboundByKey = (k) => outbound.store.find((d) => d.idempotencyKey === k);
 const outboundLike = (re) => outbound.store.filter((d) => re.test(d.idempotencyKey || "") && d.channel === "email");
 
 // Drive one message through the real middleware consumer with a fake channel.
-async function deliver(eventType, handler, data) {
+async function deliver(eventType, handler, data, envelope = {}) {
   consumer.handlers.set(eventType, handler);
   const ch = { acks: 0, nacks: 0, publishes: 0, ack() { this.acks++; }, nack() { this.nacks++; }, publish() { this.publishes++; } };
   const msg = {
-    content: Buffer.from(JSON.stringify({ eventType, eventId: uniq("evt"), data })),
+    content: Buffer.from(JSON.stringify({ eventType, eventId: uniq("evt"), ...envelope, data })),
     properties: { headers: {} },
     fields: { routingKey: eventType, exchange: "test.events", redelivered: false },
   };
@@ -317,8 +318,37 @@ test("8 certificate: allowed -> 201 without warning, outbound sent, SES once", a
   assert.equal(r.rec.status, "sent");
 });
 
+// ---------- 9. application payment link (added on develop after the UAT branch; listener re-throws on error) ----------
+async function paymentLink(email) {
+  const applicationId = uniq("app");
+  const dedupeKey = `link:${T}:${applicationId}:v1:email:1`;
+  const { out: ch, calls } = await sesDelta(() => deliver(PAYMENT_LINK_KEY, handlePaymentLinkEmailRequested, {
+    applicationId, linkVersion: 1, dedupeKey,
+    recipient: { email, name: "A" },
+    checkoutUrl: "https://checkout.stripe.com/c/pay/cs_test_abc",
+    expiresAt: new Date(Date.now() + 86400000).toISOString(),
+    amount: 29900, currency: "eur", paymentOption: "FULL",
+  }, { tenantId: T }))();
+  return { ch, calls, rec: outboundByKey(`application_payment_link:${dedupeKey}`) };
+}
+test("9 payment link: blocked -> skipped/recipient_not_allowlisted, no SES call, acked, no retry", async () => {
+  const { ch, calls, rec } = await paymentLink(BLOCKED);
+  assert.equal(calls.length, 0);
+  noRetry(ch);
+  assert.equal(rec.status, "skipped");
+  assert.equal(rec.error, "recipient_not_allowlisted");
+  assert.equal(rec.providerMessageId, null);
+});
+test("9 payment link: allowed -> SES called once, recorded sent with provider id", async () => {
+  const { ch, calls, rec } = await paymentLink(ALLOWED);
+  assert.deepEqual(calls.map((c) => c.Destination.ToAddresses[0]), [ALLOWED]);
+  noRetry(ch);
+  assert.equal(rec.status, "sent");
+  assert.ok(rec.providerMessageId);
+});
+
 // ---------- empty UAT allowlist: every outbound email blocked ----------
-test("empty UAT allowlist: all 8 callers send nothing and record nothing as sent", async () => {
+test("empty UAT allowlist: all 9 callers send nothing and record nothing as sent", async () => {
   const saved = process.env.EMAIL_RECIPIENT_ALLOWLIST;
   process.env.EMAIL_RECIPIENT_ALLOWLIST = "";
   try {
@@ -339,6 +369,7 @@ test("empty UAT allowlist: all 8 callers send nothing and record nothing as sent
     const e7 = await callCtrl(campaignCtrl.postDraftTestEmail, ctrlReq({ body: { emailTemplateId: EMAIL_TPL, profileId: "a0000000000000000000000f", toEmail: ALLOWED } }));
     assert.equal(e7.res.statusCode, 422);
     const e8 = await certificate(ALLOWED); assert.equal(e8.rec.status, "skipped");
+    const e9 = await paymentLink(ALLOWED); noRetry(e9.ch); assert.equal(e9.rec.status, "skipped");
     assert.equal(sesCalls.length - before, 0, "no SES call from any caller");
     assert.equal(outbound.store.filter((d) => d.status === "sent" && d.channel === "email").length, sentBefore, "no new email recorded as sent");
   } finally {
