@@ -236,11 +236,13 @@ test("missing applicationId/dedupeKey -> no record, nothing sent", async () => {
 test("SES failure is recorded and rethrown (consumer retries); the retry then sends", async () => {
   const s = seed();
   try {
+    // The listener has no clock seam (it uses the real time), so the link must not have expired yet.
+    const live = { expiresAt: new Date(Date.now() + 86400000).toISOString() };
     s.failWith(new Error("Throttling"));
-    await assert.rejects(handlePaymentLinkEmailRequested(event()), /Throttling/);
+    await assert.rejects(handlePaymentLinkEmailRequested(event(live)), /Throttling/);
     assert.equal(s.outbound.store[0].status, "failed");
     s.failWith(null);
-    const r = await run(event());
+    const r = await run(event(live));
     assert.equal(r.status, "sent");
     assert.equal(s.outbound.store.length, 1);
     assert.equal(s.outbound.store[0].status, "sent");
