@@ -12,6 +12,7 @@ import {
   pickEmail,
 } from "./personalization.service.js";
 import { sendSesMessage } from "./ses.service.js";
+import { isSuppressedResult, SUPPRESSED_REASON } from "./emailRecipientGuard.js";
 import { publisher } from "../rabbitMQ/index.js";
 import { isEmailTemplateType } from "../helpers/templateEmail.js";
 import {
@@ -330,7 +331,7 @@ export async function processUndergraduateGraduationComms(payload) {
         process.env.EMAIL_FROM ||
         "no-reply@inmo.ie";
 
-      const { messageId } = await sendSesMessage({
+      const sendResult = await sendSesMessage({
         fromAddress,
         toAddress: toEmail,
         subject,
@@ -350,8 +351,13 @@ export async function processUndergraduateGraduationComms(payload) {
           source: UGRAD_GRADUATION_LETTER_SOURCE,
         },
       });
-      emailStatus = "sent";
-      providerMessageId = messageId;
+      if (isSuppressedResult(sendResult)) {
+        emailStatus = "skipped";
+        emailError = SUPPRESSED_REASON;
+      } else {
+        emailStatus = "sent";
+        providerMessageId = sendResult.messageId;
+      }
     } catch (err) {
       emailStatus = "failed";
       emailError = err.message;

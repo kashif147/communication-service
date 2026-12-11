@@ -13,6 +13,7 @@ import {
   pickEmail,
 } from "./personalization.service.js";
 import { sendSesMessage } from "./ses.service.js";
+import { isSuppressedResult, SUPPRESSED_REASON } from "./emailRecipientGuard.js";
 import { logCampaignAudit } from "./auditClient.service.js";
 import logger from "../config/logger.js";
 
@@ -214,7 +215,7 @@ export async function runCampaignSend(campaignId, authorizationHeader, actorId) 
       const emailTo = pickEmail(profile) || rec.email;
 
       try {
-        const { messageId } = await sendSesMessage({
+        const sendResult = await sendSesMessage({
           fromAddress: campaign.fromEmail || undefined,
           toAddress: emailTo,
           subject: rendered.subject,
@@ -231,13 +232,22 @@ export async function runCampaignSend(campaignId, authorizationHeader, actorId) 
           },
         });
 
+        // Same terminal state as the emailConsent branch above: never re-picked, not counted as sent.
+        if (isSuppressedResult(sendResult)) {
+          await CampaignRecipient.updateOne(
+            { _id: rec._id },
+            { $set: { status: "suppressed", errorMessage: SUPPRESSED_REASON } }
+          );
+          continue;
+        }
+
         await CampaignRecipient.updateOne(
           { _id: rec._id },
           {
             $set: {
               status: "sent",
               sentAt: new Date(),
-              sesMessageId: messageId || null,
+              sesMessageId: sendResult.messageId || null,
               errorMessage: null,
             },
           }

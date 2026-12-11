@@ -1,6 +1,7 @@
 import Template from "../model/template.model.js";
 import OutboundCommunication from "../model/outboundCommunication.model.js";
 import { sendSesMessage } from "./ses.service.js";
+import { isSuppressedResult, SUPPRESSED_REASON } from "./emailRecipientGuard.js";
 import { applyTemplate, pickEmail } from "./personalization.service.js";
 import { fetchProfilesBatch } from "./profileBatch.service.js";
 import {
@@ -107,6 +108,17 @@ async function sendIssueEmailToRecipient({
 
   try {
     const result = await sendSesMessage({ toAddress: toEmail, subject, htmlBody, textBody, tags });
+    if (isSuppressedResult(result)) {
+      await recordOutbound({
+        tenantId,
+        profileId,
+        templateKey,
+        idempotencyKey,
+        status: "skipped",
+        error: SUPPRESSED_REASON,
+      });
+      return { ok: true, status: "skipped", reason: SUPPRESSED_REASON };
+    }
     await recordOutbound({
       tenantId,
       profileId,
