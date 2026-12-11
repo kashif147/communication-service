@@ -152,10 +152,15 @@ test("12 policy.middleware.js unchanged (no guard reference)", () => {
   assert.ok(!read(path.join("middlewares", "policy.middleware.js")).includes("tenantContextWarn"));
 });
 test("13 package files unchanged (shared-dep SHAs still pinned)", () => {
+  // Pinned = a full commit SHA, and the lockfile resolves the same commit. The specific SHA is not
+  // asserted here: shared libraries are bumped on their own (policy-middleware cf4fafc -> 6df4f1c in Z9.1).
   const pkg = read("package.json");
-  assert.match(pkg, /policy-middleware\.git#cf4fafc63728dbfd37b90d30c07a6ddc59323e50/);
-  assert.match(pkg, /logging-lib\.git#5fd251bde4ad08ba71cf9844656b5bc126e13b43/);
-  assert.match(pkg, /rabbitmq-middleware\.git#db70fb8ae7a6e62f2a96df1f68b41ec4944d5123/);
+  const lock = read("package-lock.json");
+  for (const name of ["policy-middleware", "logging-lib", "rabbitmq-middleware"]) {
+    const m = pkg.match(new RegExp(`${name}\\.git#([0-9a-f]{40})"`));
+    assert.ok(m, `${name} is pinned to a full commit SHA in package.json`);
+    assert.ok(lock.includes(`${name}.git#${m[1]}`), `package-lock.json resolves ${name} to the same commit`);
+  }
   assert.ok(!pkg.includes("tenantContextWarn"));
 });
 
